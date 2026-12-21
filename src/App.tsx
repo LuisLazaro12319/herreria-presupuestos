@@ -3,15 +3,16 @@ import {
   BookmarkPlus,
   Calculator,
   Check,
+  FileText,
   History,
-  MessageCircle,
+  Minus,
   Package,
   Plus,
   RotateCcw,
   Shield,
   Trash2,
 } from 'lucide-react';
-import { PlanoPortonSVG } from './components/PlanoPortonSVG';
+import { TicketPDFModal } from './components/TicketPDFModal';
 import {
   calcularPresupuesto,
   COTIZACION_DEFAULT,
@@ -19,29 +20,12 @@ import {
   MATERIALES_DEFAULT,
   type CategoriaMaterial,
   type ConfigCotizacion,
-  type EstiloDiseno,
   type MaterialItem,
   type PresupuestoGuardado,
-  type TipoTrabajo,
 } from './data/materialesData';
 
-const LS_MATS = 'herreria.pwa.materiales.v1';
-const LS_HIST = 'herreria.pwa.historial.v1';
-
-const TIPOS: Array<{ id: TipoTrabajo; label: string }> = [
-  { id: 'corredizo', label: 'Portón Corredizo' },
-  { id: 'dos-hojas', label: 'Portón 2 Hojas' },
-  { id: 'reja-frente', label: 'Reja de Frente' },
-  { id: 'reja-ventana', label: 'Reja Ventana' },
-  { id: 'puerta-reja', label: 'Puerta Reja' },
-];
-
-const ESTILOS: Array<{ id: EstiloDiseno; label: string }> = [
-  { id: 'barrotes', label: 'Barrotes Verticales' },
-  { id: 'listones', label: 'Listones Horizontales' },
-  { id: 'mixto', label: 'Mixto (Chapa + Reja)' },
-  { id: 'ciego', label: 'Chapa Ciega' },
-];
+const LS_MATS = 'herreria.pwa.materiales.v2';
+const LS_HIST = 'herreria.pwa.historial.v2';
 
 export default function App() {
   const [tab, setTab] = useState<'cotizar' | 'materiales' | 'historial'>('cotizar');
@@ -69,7 +53,12 @@ export default function App() {
   });
 
   const [config, setConfig] = useState<ConfigCotizacion>(COTIZACION_DEFAULT);
+  const [matSeleccionadoId, setMatSeleccionadoId] = useState<string>(
+    MATERIALES_DEFAULT[0]?.id ?? '',
+  );
+  const [matCantidad, setMatCantidad] = useState<number>(1);
   const [guardadoOk, setGuardadoOk] = useState(false);
+  const [pdfOpen, setPdfOpen] = useState(false);
 
   // Nuevo material en pestaña Materiales
   const [nuevoMatNombre, setNuevoMatNombre] = useState('');
@@ -93,9 +82,38 @@ export default function App() {
     [config, materiales],
   );
 
-  const marcos = materiales.filter((m) => m.categoria === 'marco');
-  const rellenos = materiales.filter((m) => m.categoria === 'relleno');
-  const chapas = materiales.filter((m) => m.categoria === 'chapa');
+  const agregarItemMaterial = () => {
+    if (!matSeleccionadoId || matCantidad <= 0) return;
+    setConfig((prev) => {
+      const existe = prev.items.find((i) => i.materialId === matSeleccionadoId);
+      if (existe) {
+        return {
+          ...prev,
+          items: prev.items.map((i) =>
+            i.materialId === matSeleccionadoId
+              ? { ...i, cantidad: i.cantidad + matCantidad }
+              : i,
+          ),
+        };
+      }
+      return {
+        ...prev,
+        items: [...prev.items, { materialId: matSeleccionadoId, cantidad: matCantidad }],
+      };
+    });
+    setMatCantidad(1);
+  };
+
+  const cambiarCantidadItem = (materialId: string, delta: number) => {
+    setConfig((prev) => ({
+      ...prev,
+      items: prev.items
+        .map((i) =>
+          i.materialId === materialId ? { ...i, cantidad: i.cantidad + delta } : i,
+        )
+        .filter((i) => i.cantidad > 0),
+    }));
+  };
 
   const guardarEnHistorial = () => {
     const item: PresupuestoGuardado = {
@@ -106,35 +124,12 @@ export default function App() {
         hour: '2-digit',
         minute: '2-digit',
       }),
-      config: { ...config },
+      config: { ...config, items: [...config.items] },
       resultado,
     };
     setHistorial((prev) => [item, ...prev]);
     setGuardadoOk(true);
     setTimeout(() => setGuardadoOk(false), 2000);
-  };
-
-  const armarLinkWhatsApp = (cfg: ConfigCotizacion, res: typeof resultado) => {
-    const tipoLabel = TIPOS.find((t) => t.id === cfg.tipo)?.label ?? cfg.tipo;
-    const estiloLabel = ESTILOS.find((e) => e.id === cfg.estilo)?.label ?? cfg.estilo;
-
-    const mensaje = [
-      `Hola${cfg.cliente.trim() ? ` ${cfg.cliente.trim()}` : ''}! Te paso el presupuesto de *Herrería Lázaro*:`,
-      '',
-      `• Trabajo: *${tipoLabel}* (${estiloLabel})`,
-      `• Medidas: *${cfg.anchoM.toFixed(2)} m × ${cfg.altoM.toFixed(2)} m*`,
-      cfg.puertaPeatonal && (cfg.tipo === 'corredizo' || cfg.tipo === 'dos-hojas')
-        ? '• Incluye puerta peatonal integrada'
-        : '',
-      cfg.conMotor && cfg.tipo === 'corredizo' ? '• Incluye motor automático + 2 controles' : '',
-      `• Tiempo estimado: ${cfg.diasTrabajo} ${cfg.diasTrabajo === 1 ? 'día' : 'días'}`,
-      '',
-      `Total presupuestado: *${formatARS(res.precioCliente)}*`,
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    return `https://wa.me/?text=${encodeURIComponent(mensaje)}`;
   };
 
   const agregarMaterial = (e: React.FormEvent) => {
@@ -145,17 +140,17 @@ export default function App() {
       id: `mat-${Date.now()}`,
       nombre: nuevoMatNombre.trim(),
       categoria: nuevoMatCat,
-      unidad: nuevoMatCat === 'chapa' ? 'Hoja 2.98 m²' : nuevoMatCat === 'herraje' ? 'Kit' : 'Barra 6 m',
-      largoM: nuevoMatCat === 'chapa' ? 2.98 : nuevoMatCat === 'herraje' ? undefined : 6,
+      unidad: nuevoMatCat === 'chapa' ? 'Hoja' : nuevoMatCat === 'herraje' ? 'Kit' : 'Barra 6 m',
       precio: precioNum,
     };
     setMateriales((prev) => [nuevo, ...prev]);
+    setMatSeleccionadoId(nuevo.id);
     setNuevoMatNombre('');
     setNuevoMatPrecio('');
   };
 
   return (
-    <div className="min-h-screen bg-[#0B1120] pb-24 text-[#F8FAFC]">
+    <div className="no-print min-h-screen bg-[#0B1120] pb-24 text-[#F8FAFC]">
       {/* Header estilo app */}
       <header className="sticky top-0 z-40 border-b border-slate-800 bg-[#0F172A]/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between">
@@ -165,15 +160,15 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-sm font-black tracking-tight uppercase">
-                Taller Lázaro · Calculadora
+                Herrería Lázaro · Taller
               </h1>
               <p className="text-[11px] text-slate-400">
-                App PWA · Presupuestos y plano en vivo
+                App interna de costos y presupuestos
               </p>
             </div>
           </div>
 
-          <span className="rounded-lg bg-[#FACC15]/15 px-2.5 py-1 text-[11px] font-bold text-[#FACC15]">
+          <span className="rounded-lg bg-[#FACC15]/15 px-2.5 py-1 text-xs font-extrabold text-[#FACC15]">
             {formatARS(resultado.precioCliente)}
           </span>
         </div>
@@ -182,308 +177,148 @@ export default function App() {
       <main className="mx-auto max-w-5xl p-4">
         {tab === 'cotizar' && (
           <div className="grid gap-5 lg:grid-cols-12">
-            {/* COLUMNA IZQUIERDA: Plano en vivo + Resumen financiero */}
-            <div className="space-y-4 lg:col-span-5">
-              <PlanoPortonSVG
-                config={config}
-                cantidadPiezas={resultado.cantidadBarrotesOListones}
-              />
-
-              {/* Tarjeta resumen de costos vs precio cliente */}
-              <div className="rounded-3xl border border-slate-800 bg-[#111827] p-4 shadow-xl">
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="rounded-2xl bg-[#0B1120] p-3">
-                    <p className="text-[11px] text-slate-400">Costo Materiales</p>
-                    <p className="mt-0.5 text-base font-extrabold text-white">
-                      {formatARS(resultado.costoMateriales)}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#0B1120] p-3">
-                    <p className="text-[11px] text-slate-400">
-                      Mano de Obra ({config.diasTrabajo}d)
-                    </p>
-                    <p className="mt-0.5 text-base font-extrabold text-emerald-400">
-                      {formatARS(resultado.manoDeObra)}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#0B1120] p-3">
-                    <p className="text-[11px] text-slate-400">Costo Taller (+consum.)</p>
-                    <p className="mt-0.5 text-sm font-bold text-slate-200">
-                      {formatARS(resultado.costoTaller)}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#0B1120] p-3">
-                    <p className="text-[11px] text-slate-400">Tu Ganancia Neta</p>
-                    <p className="mt-0.5 text-sm font-bold text-[#FACC15]">
-                      {formatARS(resultado.gananciaNetaTotal)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex items-baseline justify-between rounded-2xl bg-[#1E3A8A] px-4 py-3">
-                  <span className="text-xs font-extrabold tracking-wider text-slate-200 uppercase">
-                    Precio Final Cliente
-                  </span>
-                  <span className="text-2xl font-black text-[#FACC15]">
-                    {formatARS(resultado.precioCliente)}
-                  </span>
-                </div>
-
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={guardarEnHistorial}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B1120] py-2.5 text-xs font-bold text-white hover:border-[#FACC15]"
-                  >
-                    {guardadoOk ? (
-                      <>
-                        <Check className="h-4 w-4 text-emerald-400" />
-                        ¡Guardado!
-                      </>
-                    ) : (
-                      <>
-                        <BookmarkPlus className="h-4 w-4 text-[#FACC15]" />
-                        Guardar
-                      </>
-                    )}
-                  </button>
-
-                  <a
-                    href={armarLinkWhatsApp(config, resultado)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#25D366] py-2.5 text-xs font-extrabold text-white shadow"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    Pasar por WhatsApp
-                  </a>
-                </div>
-              </div>
-
-              {/* Desglose de barras / materiales a comprar */}
-              <div className="rounded-3xl border border-slate-800 bg-[#111827] p-4">
-                <h2 className="mb-2.5 text-xs font-extrabold tracking-wider text-[#FACC15] uppercase">
-                  Lista de compras (barras enteras de 6 m)
-                </h2>
-                <div className="divide-y divide-slate-800 text-xs">
-                  {resultado.lineas.map((l) => (
-                    <div key={l.materialId} className="flex items-center justify-between py-2.5">
-                      <div className="pr-2">
-                        <p className="font-bold text-white">
-                          {l.cantidadCompra} {l.unidad} · {l.nombre}
-                        </p>
-                        <p className="text-[11px] text-slate-400">{l.detalle}</p>
-                      </div>
-                      <span className="shrink-0 font-extrabold text-[#FACC15]">
-                        {formatARS(l.subtotal)}
-                      </span>
-                    </div>
-                  ))}
-                  <div className="flex items-center justify-between py-2.5 text-slate-300">
-                    <span>Consumibles (discos, electrodos, antióxido)</span>
-                    <span className="font-bold">{formatARS(resultado.costoConsumibles)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* COLUMNA DERECHA: Controles del proyecto */}
+            {/* COLUMNA IZQUIERDA: Carga de datos y materiales comprados */}
             <div className="space-y-4 lg:col-span-7">
               <div className="space-y-4 rounded-3xl border border-slate-800 bg-[#111827] p-4 sm:p-5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300">
+                      Cliente / Obra
+                    </label>
+                    <input
+                      type="text"
+                      value={config.cliente}
+                      onChange={(e) => setConfig({ ...config, cliente: e.target.value })}
+                      placeholder="Ej: Casa Carlos - Morón"
+                      className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#FACC15]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300">
+                      Tipo de trabajo (para registro)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.trabajo}
+                      onChange={(e) => setConfig({ ...config, trabajo: e.target.value })}
+                      placeholder="Ej: Parrilla con campana / Portón"
+                      className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#FACC15]"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-300">
-                    Nombre del cliente / obra (opcional)
+                    Medidas o notas (opcional, para historial y PDF)
                   </label>
                   <input
                     type="text"
-                    value={config.cliente}
-                    onChange={(e) => setConfig({ ...config, cliente: e.target.value })}
-                    placeholder="Ej: Casa Carlos - Morón"
+                    value={config.medidas}
+                    onChange={(e) => setConfig({ ...config, medidas: e.target.value })}
+                    placeholder="Ej: 3.00 m ancho × 2.10 m alto"
                     className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#FACC15]"
                   />
                 </div>
 
-                {/* Tipo de trabajo */}
-                <div>
-                  <p className="mb-1.5 text-xs font-bold text-slate-300">Tipo de trabajo</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {TIPOS.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setConfig({ ...config, tipo: t.id })}
-                        className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
-                          config.tipo === t.id
-                            ? 'bg-[#1E3A8A] text-[#FACC15] ring-1 ring-[#FACC15]'
-                            : 'border border-slate-700 bg-[#0B1120] text-slate-300'
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Estilo de diseño */}
-                <div>
-                  <p className="mb-1.5 text-xs font-bold text-slate-300">Diseño / Relleno</p>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {ESTILOS.map((e) => (
-                      <button
-                        key={e.id}
-                        type="button"
-                        onClick={() => setConfig({ ...config, estilo: e.id })}
-                        className={`rounded-xl px-2.5 py-2 text-xs font-bold transition ${
-                          config.estilo === e.id
-                            ? 'bg-[#FACC15] text-[#0F172A]'
-                            : 'border border-slate-700 bg-[#0B1120] text-slate-300'
-                        }`}
-                      >
-                        {e.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Medidas exactas */}
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300">
-                      Ancho (metros)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.4"
-                      max="12"
-                      value={config.anchoM}
-                      onChange={(e) =>
-                        setConfig({ ...config, anchoM: parseFloat(e.target.value) || 0.4 })
-                      }
-                      className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-sm font-bold text-white outline-none focus:border-[#FACC15]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300">
-                      Alto (metros)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.4"
-                      max="5"
-                      value={config.altoM}
-                      onChange={(e) =>
-                        setConfig({ ...config, altoM: parseFloat(e.target.value) || 0.4 })
-                      }
-                      className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-sm font-bold text-white outline-none focus:border-[#FACC15]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300">
-                      Separación (cm)
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="6"
-                      max="30"
-                      disabled={config.estilo === 'ciego'}
-                      value={config.separacionCm}
-                      onChange={(e) =>
-                        setConfig({ ...config, separacionCm: parseInt(e.target.value, 10) || 12 })
-                      }
-                      className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-sm font-bold text-white outline-none focus:border-[#FACC15] disabled:opacity-40"
-                    />
-                  </div>
-                </div>
-
-                {/* Opciones de portón */}
-                {(config.tipo === 'corredizo' || config.tipo === 'dos-hojas') && (
-                  <div className="flex flex-wrap gap-3 pt-1">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs font-bold">
-                      <input
-                        type="checkbox"
-                        checked={config.puertaPeatonal}
-                        onChange={(e) =>
-                          setConfig({ ...config, puertaPeatonal: e.target.checked })
-                        }
-                        className="accent-[#FACC15]"
-                      />
-                      Puerta peatonal integrada
-                    </label>
-
-                    {config.tipo === 'corredizo' && (
-                      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs font-bold">
-                        <input
-                          type="checkbox"
-                          checked={config.conMotor}
-                          onChange={(e) => setConfig({ ...config, conMotor: e.target.checked })}
-                          className="accent-[#FACC15]"
-                        />
-                        Incluir motor automático
-                      </label>
-                    )}
-                  </div>
-                )}
-
-                {/* Selección de materiales */}
-                <div className="grid gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-300">
-                      Caño del Marco
-                    </label>
+                {/* Selector para agregar materiales de fábrica */}
+                <div className="border-t border-slate-800 pt-4">
+                  <p className="mb-2 text-xs font-extrabold tracking-wider text-[#FACC15] uppercase">
+                    Materiales a comprar de fábrica
+                  </p>
+                  <div className="flex flex-col gap-2 sm:flex-row">
                     <select
-                      value={config.perfilMarcoId}
-                      onChange={(e) => setConfig({ ...config, perfilMarcoId: e.target.value })}
-                      className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2.5 text-xs font-semibold text-white outline-none"
+                      value={matSeleccionadoId}
+                      onChange={(e) => setMatSeleccionadoId(e.target.value)}
+                      className="flex-1 rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2.5 text-xs font-semibold text-white outline-none focus:border-[#FACC15]"
                     >
-                      {marcos.map((m) => (
+                      {materiales.map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.nombre} ({formatARS(m.precio)})
+                          {m.nombre} — {formatARS(m.precio)} ({m.unidad})
                         </option>
                       ))}
                     </select>
+
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max="999"
+                        value={matCantidad}
+                        onChange={(e) => setMatCantidad(parseInt(e.target.value, 10) || 1)}
+                        aria-label="Cantidad"
+                        className="w-20 rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2.5 text-center text-sm font-bold text-white outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={agregarItemMaterial}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-extrabold text-[#FACC15] shadow hover:bg-[#172554]"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Agregar material
+                      </button>
+                    </div>
                   </div>
 
-                  {config.estilo !== 'ciego' && (
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-300">
-                        Hierro / Caño de Relleno
-                      </label>
-                      <select
-                        value={config.perfilRellenoId}
-                        onChange={(e) => setConfig({ ...config, perfilRellenoId: e.target.value })}
-                        className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2.5 text-xs font-semibold text-white outline-none"
-                      >
-                        {rellenos.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.nombre} ({formatARS(m.precio)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  {/* Lista de materiales agregados */}
+                  {resultado.lineas.length === 0 ? (
+                    <p className="mt-3 rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">
+                      Todavía no agregaste materiales. Elegí uno arriba y tocá Agregar.
+                    </p>
+                  ) : (
+                    <div className="mt-3 divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-[#0B1120]">
+                      {resultado.lineas.map((l) => (
+                        <div
+                          key={l.materialId}
+                          className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-bold text-white">{l.nombre}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {formatARS(l.precioUnitario)} c/u ({l.unidad})
+                            </p>
+                          </div>
 
-                  {(config.estilo === 'mixto' || config.estilo === 'ciego') && (
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-300">Chapa</label>
-                      <select
-                        value={config.chapaId}
-                        onChange={(e) => setConfig({ ...config, chapaId: e.target.value })}
-                        className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2.5 text-xs font-semibold text-white outline-none"
-                      >
-                        {chapas.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.nombre} ({formatARS(m.precio)})
-                          </option>
-                        ))}
-                      </select>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <div className="inline-flex items-center rounded-lg border border-slate-700 bg-[#111827]">
+                              <button
+                                type="button"
+                                onClick={() => cambiarCantidadItem(l.materialId, -1)}
+                                aria-label="Restar"
+                                className="p-1.5 text-slate-300 hover:text-white"
+                              >
+                                <Minus className="h-3 w-3" />
+                              </button>
+                              <span className="w-7 text-center font-extrabold">{l.cantidad}</span>
+                              <button
+                                type="button"
+                                onClick={() => cambiarCantidadItem(l.materialId, 1)}
+                                aria-label="Sumar"
+                                className="p-1.5 text-slate-300 hover:text-white"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+
+                            <span className="w-20 text-right font-extrabold text-[#FACC15]">
+                              {formatARS(l.subtotal)}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => cambiarCantidadItem(l.materialId, -l.cantidad)}
+                              aria-label="Quitar"
+                              className="p-1 text-slate-500 hover:text-red-500"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
 
-                {/* Mano de obra y días */}
+                {/* Mano de obra, días, consumibles y margen */}
                 <div className="grid grid-cols-2 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-4">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-300">
@@ -554,6 +389,82 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* COLUMNA DERECHA: Resumen de costos y botones Guardar / PDF */}
+            <div className="space-y-4 lg:col-span-5">
+              <div className="rounded-3xl border border-slate-800 bg-[#111827] p-4 shadow-xl sm:p-5">
+                <h2 className="mb-3 text-xs font-extrabold tracking-wider text-[#FACC15] uppercase">
+                  Resumen interno del taller
+                </h2>
+
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-2xl bg-[#0B1120] p-3">
+                    <p className="text-[11px] text-slate-400">Total Materiales</p>
+                    <p className="mt-0.5 text-base font-extrabold text-white">
+                      {formatARS(resultado.costoMateriales)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#0B1120] p-3">
+                    <p className="text-[11px] text-slate-400">
+                      Mano de Obra ({config.diasTrabajo}d)
+                    </p>
+                    <p className="mt-0.5 text-base font-extrabold text-emerald-400">
+                      {formatARS(resultado.manoDeObra)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#0B1120] p-3">
+                    <p className="text-[11px] text-slate-400">Costo Taller (+consum.)</p>
+                    <p className="mt-0.5 text-sm font-bold text-slate-200">
+                      {formatARS(resultado.costoTaller)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#0B1120] p-3">
+                    <p className="text-[11px] text-slate-400">Tu Ganancia Neta</p>
+                    <p className="mt-0.5 text-sm font-bold text-[#FACC15]">
+                      {formatARS(resultado.gananciaNetaTotal)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-baseline justify-between rounded-2xl bg-[#1E3A8A] px-4 py-3.5">
+                  <span className="text-xs font-extrabold tracking-wider text-slate-200 uppercase">
+                    Presupuesto Final
+                  </span>
+                  <span className="text-2xl font-black text-[#FACC15]">
+                    {formatARS(resultado.precioCliente)}
+                  </span>
+                </div>
+
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={guardarEnHistorial}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0B1120] py-3 text-xs font-bold text-white hover:border-[#FACC15]"
+                  >
+                    {guardadoOk ? (
+                      <>
+                        <Check className="h-4 w-4 text-emerald-400" />
+                        ¡Guardado!
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus className="h-4 w-4 text-[#FACC15]" />
+                        Guardar
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPdfOpen(true)}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#FACC15] py-3 text-xs font-black text-[#0F172A] shadow hover:bg-[#EAB308]"
+                  >
+                    <FileText className="h-4 w-4" />
+                    Generar PDF
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -561,9 +472,9 @@ export default function App() {
           <div className="mx-auto max-w-3xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-lg font-extrabold">Precios de Materiales (Ejemplo)</h2>
+                <h2 className="text-lg font-extrabold">Precios de Materiales (Fábrica)</h2>
                 <p className="text-xs text-slate-400">
-                  Editá los precios según tu proveedor; la calculadora se actualiza sola.
+                  Cargá y actualizá los precios de tu proveedor; la calculadora se actualiza sola.
                 </p>
               </div>
               <button
@@ -593,10 +504,10 @@ export default function App() {
                 onChange={(e) => setNuevoMatCat(e.target.value as CategoriaMaterial)}
                 className="rounded-xl border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs text-white outline-none sm:col-span-3"
               >
-                <option value="marco">Marco</option>
-                <option value="relleno">Relleno / Barrote</option>
+                <option value="marco">Caño / Perfil</option>
+                <option value="relleno">Hierro / Relleno</option>
                 <option value="chapa">Chapa</option>
-                <option value="herraje">Herraje</option>
+                <option value="herraje">Herraje / Motor</option>
               </select>
               <input
                 type="number"
@@ -623,9 +534,7 @@ export default function App() {
                 >
                   <div>
                     <p className="text-xs font-extrabold text-white sm:text-sm">{mat.nombre}</p>
-                    <p className="text-[11px] text-slate-400">
-                      {mat.unidad} · {mat.categoria.toUpperCase()}
-                    </p>
+                    <p className="text-[11px] text-slate-400">{mat.unidad}</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400">$</span>
@@ -664,11 +573,12 @@ export default function App() {
                 >
                   <div>
                     <p className="text-sm font-extrabold text-white">
-                      {h.config.cliente || 'Sin nombre'} ·{' '}
-                      {TIPOS.find((t) => t.id === h.config.tipo)?.label}
+                      {h.config.cliente || 'Sin cliente'} ·{' '}
+                      {h.config.trabajo || 'Trabajo a medida'}
                     </p>
                     <p className="text-xs text-slate-400">
-                      {h.config.anchoM.toFixed(2)} m × {h.config.altoM.toFixed(2)} m · {h.fecha}
+                      {h.config.medidas ? `${h.config.medidas} · ` : ''}
+                      {h.config.items.length} materiales · {h.fecha}
                     </p>
                   </div>
 
@@ -685,6 +595,16 @@ export default function App() {
                       className="rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-xs font-bold text-[#FACC15]"
                     >
                       Abrir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfig(h.config);
+                        setPdfOpen(true);
+                      }}
+                      className="rounded-xl bg-[#FACC15] px-3 py-1.5 text-xs font-extrabold text-[#0F172A]"
+                    >
+                      PDF
                     </button>
                     <button
                       type="button"
@@ -744,6 +664,13 @@ export default function App() {
           </button>
         </div>
       </nav>
+
+      <TicketPDFModal
+        open={pdfOpen}
+        onClose={() => setPdfOpen(false)}
+        config={config}
+        resultado={resultado}
+      />
     </div>
   );
 }
