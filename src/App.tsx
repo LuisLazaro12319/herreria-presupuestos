@@ -150,7 +150,8 @@ export default function App() {
   };
 
   return (
-    <div className="no-print min-h-screen bg-[#0B1120] pb-24 text-[#F8FAFC]">
+    <>
+      <div className="no-print min-h-screen bg-[#0B1120] pb-24 text-[#F8FAFC]">
       {/* Header estilo app */}
       <header className="sticky top-0 z-40 border-b border-slate-800 bg-[#0F172A]/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between">
@@ -664,6 +665,7 @@ export default function App() {
           </button>
         </div>
       </nav>
+      </div>
 
       <TicketPDFModal
         open={pdfOpen}
@@ -671,6 +673,6 @@ export default function App() {
         config={config}
         resultado={resultado}
       />
-    </div>
+    </>
   );
 }
